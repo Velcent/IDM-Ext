@@ -86,8 +86,9 @@
       const full = abs(u);
       const itag = (full.match(/[?&]itag=(\d+)/) || [])[1];
       if (!itag) return;
-      playerUrls.set(itag, { url: stripParams(full, ["range", "rn", "rbuf", "ump"]), t: Date.now() });
-      scheduleEmit();
+      const xt = decodeURIComponent((full.match(/[?&]xtags=([^&]+)/) || [])[1] || "");
+      const lang = (xt.match(/(?:^|:)lang=([^:]+)/) || [])[1] || "";
+      playerUrls.set(itag + "|" + lang, { url: stripParams(full, ["range", "rn", "rbuf", "ump"]), t: Date.now() });
     } catch (e) {}
   }
 
@@ -228,9 +229,10 @@
   }
 
   // ---- normalisasi & merge ----
-  function findRaw(pr, itag) {
+  function findRaw(pr, itag, trackId) {
     const sd = pr.streamingData || {};
-    return (sd.formats || []).concat(sd.adaptiveFormats || []).find(f => f.itag === itag) || null;
+    return (sd.formats || []).concat(sd.adaptiveFormats || []).find(f =>
+      f.itag === itag && ((f.audioTrack && f.audioTrack.id) || "") === (trackId || "")) || null;
   }
   function normFormats(pr, client) {
     const out = [];
@@ -275,10 +277,12 @@
     current.isLive = !!vd.isLive;
     if (current.clients.indexOf(client) < 0) current.clients.push(client);
     for (const nf of normFormats(pr, client)) {
-      const raw = findRaw(pr, nf.itag);
-      if (raw) rawById.set(nf.itag + "|" + client, raw);
-      let e = current.entries.get(nf.itag);
-      if (!e) { e = { info: nf, variants: [] }; current.entries.set(nf.itag, e); }
+      const key = nf.itag + "|" + (nf.trackId || "");
+      const raw = findRaw(pr, nf.itag, nf.trackId);
+      if (raw) rawById.set(key + "|" + client, raw);
+      let e = current.entries.get(key);
+      if (!e) { e = { info: nf, variants: [] }; current.entries.set(key, e); }
+      else if (!e.info.track && nf.track) e.info = nf;
       const r = await resolveUrl(raw || {});
       const v = { client, url: r.url, cipher: r.cipher, throttled: r.throttled, t: Date.now() };
       const i = e.variants.findIndex(x => x.client === client);
@@ -293,7 +297,9 @@
     const formats = [];
     for (const e of current.entries.values()) {
       let variants = e.variants.slice();
-      const pu = playerUrls.get(String(e.info.itag));
+      const lang = (e.info.trackId || "").split(".")[0];
+      const pu = playerUrls.get(e.info.itag + "|" + lang)
+        || (e.info.isDefault ? playerUrls.get(e.info.itag + "|") : null);
       if (pu && Date.now() - pu.t < 600000) {
         variants = variants.filter(v => v.client !== "player");
         variants.push({ client: "player", url: pu.url, cipher: false, throttled: false, t: pu.t });
@@ -301,7 +307,9 @@
       variants.sort((a, b) => (PRIO[a.client] === undefined ? 9 : PRIO[a.client]) - (PRIO[b.client] === undefined ? 9 : PRIO[b.client]));
       formats.push(Object.assign({}, e.info, { variants }));
     }
-    formats.sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0));
+    formats.sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0)
+      || (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0)
+      || String(a.trackId || "").localeCompare(String(b.trackId || "")));
     lastData = {
       videoId: current.videoId, title: current.title, author: current.author,
       durationS: current.durationS, isLive: current.isLive, clients: current.clients,
@@ -345,29 +353,31 @@
     else if (d.type === "resolve") {
       const itag = d.itag, client = d.client;
       try {
+        const track = d.track || "";
         if (client === "player") {
-          const pu = playerUrls.get(String(itag));
-          post("resolved", { itag, client, url: pu ? pu.url : null });
+          const pu = playerUrls.get(itag + "|" + track.split(".")[0]) || playerUrls.get(itag + "|");
+          post("resolved", { itag, track, client, url: pu ? pu.url : null });
           return;
         }
         const vid = videoId();
+        const rkey = itag + "|" + track + "|" + client;
         const cached = prCache.get(vid + "|" + client);
-        let raw = rawById.get(itag + "|" + client);
+        let raw = rawById.get(rkey);
         if (!cached || Date.now() - cached.t > 120000) {
           const pr = await fetchPlayer(vid, client);
-          raw = findRaw(pr, itag) || raw;
-          if (raw) rawById.set(itag + "|" + client, raw);
+          raw = findRaw(pr, itag, track) || raw;
+          if (raw) rawById.set(rkey, raw);
         }
         const r = raw ? await resolveUrl(raw) : { url: null, cipher: true, throttled: false };
-        post("resolved", { itag, client, url: r.url, cipher: r.cipher, throttled: r.throttled });
-      } catch (e) { post("resolved", { itag, client, url: null, error: String(e) }); }
+        post("resolved", { itag, track, client, url: r.url, cipher: r.cipher, throttled: r.throttled });
+      } catch (e) { post("resolved", { itag, track: d.track || "", client, url: null, error: String(e) }); }
     }
     else if (d.type === "test") {
       try {
         const r = await origFetch(setParam(d.url, "range", "0-0"));
         try { if (r.body) r.body.cancel(); } catch (e) {}
-        post("tested", { itag: d.itag, ok: r.ok, status: r.status });
-      } catch (e) { post("tested", { itag: d.itag, ok: false, status: 0 }); }
+        post("tested", { itag: d.itag, track: d.track || "", ok: r.ok, status: r.status });
+      } catch (e) { post("tested", { itag: d.itag, track: d.track || "", ok: false, status: 0 }); }
     }
   });
 })();

@@ -8,10 +8,11 @@
   let data = null, isOpen = true, host = null, root = null, toastTimer = 0;
   let q = "", kindFilter = "all", sortBy = "quality", dense = false;
   const sel = {}, testState = {}, waiters = new Map();
+  const fkey = f => f.itag + "|" + (f.trackId || "");
 
   function request(type, extra, ms) {
     return new Promise(resolve => {
-      const key = type + ":" + (extra.itag || "") + ":" + (extra.client || "");
+      const key = type + ":" + (extra.itag || "") + ":" + (extra.track || "") + ":" + (extra.client || "");
       const timer = setTimeout(() => { waiters.delete(key); resolve(null); }, ms || 10000);
       waiters.set(key, v => { clearTimeout(timer); resolve(v); });
       post(type, extra);
@@ -25,10 +26,10 @@
       try { data = d.data ? JSON.parse(d.data) : null; } catch (e) { data = null; }
       render();
     } else if (d.type === "resolved" || d.type === "tested") {
-      const key = (d.type === "resolved" ? "resolve" : "test") + ":" + (d.itag || "") + ":" + (d.client || "");
+      const key = (d.type === "resolved" ? "resolve" : "test") + ":" + (d.itag || "") + ":" + (d.track || "") + ":" + (d.client || "");
       const w = waiters.get(key);
       if (w) { waiters.delete(key); w(d); }
-      if (d.type === "tested") { testState[d.itag] = { ok: d.ok, status: d.status }; paintDot(d.itag); }
+      if (d.type === "tested") { const k = d.itag + "|" + (d.track || ""); testState[k] = { ok: d.ok, status: d.status }; paintDot(k); }
     }
   });
 
@@ -65,7 +66,8 @@
   function fileName(f) {
     const qy = f.kind === "audio" ? br(f.averageBitrate || f.bitrate)
       : (f.height ? f.height + "p" + (f.fps && f.fps > 30 ? f.fps : "") : (f.quality || ""));
-    return sanitize(data.title) + " [" + f.itag + " " + qy + " " + codecText(f).replace(/ \+ /g, "+") + "]." + extOf(f);
+    const lang = f.trackId ? " " + f.trackId.split(".")[0] : "";
+    return sanitize(data.title) + " [" + f.itag + " " + qy + " " + codecText(f).replace(/ \+ /g, "+") + lang + "]." + extOf(f);
   }
   function variantOf(f) {
     const c = sel[f.itag];
@@ -194,7 +196,7 @@ footer{padding:9px 14px;border-top:1px solid #262b36;color:#778092;font-size:10p
       '<option value="' + esc(x.client) + '"' + (v && x.client === v.client ? " selected" : "") + (x.url ? "" : " disabled") + '>' +
       esc(x.client) + (x.url ? (x.cipher ? " 🔒" : x.throttled ? " 🐌" : "") : " (no url)") + '</option>').join("");
     const track = f.track ? esc(f.track) + (f.isDefault ? " ★" : "") : (f.lang ? esc(f.lang) : "—");
-    const st = testState[f.itag];
+    const st = testState[fkey(f)];
     const dot = !st ? "⚪" : st.status === -1 ? "🟡" : st.ok ? "🟢" : "🔴";
     return '<tr>' +
       '<td class="mono">' + f.itag + '</td>' +
@@ -204,19 +206,19 @@ footer{padding:9px 14px;border-top:1px solid #262b36;color:#778092;font-size:10p
       '<td>' + size(f.clen) + '</td>' +
       '<td>' + br(f.bitrate) + '</td>' +
       '<td>' + track + '</td>' +
-      '<td><select data-itag="' + f.itag + '">' + opts + '</select></td>' +
-      '<td><button class="dot" data-act="test" data-itag="' + f.itag + '" title="tes URL (range 0-0)">' + dot + '</button></td>' +
+      '<td><select data-key="' + esc(fkey(f)) + '">' + opts + '</select></td>' +
+      '<td><button class="dot" data-act="test" data-key="' + esc(fkey(f)) + '" title="tes URL (range 0-0)">' + dot + '</button></td>' +
       '<td class="act">' +
-      '<button data-act="idm" data-itag="' + f.itag + '" title="Kirim ke IDM"' + (hasUrl ? "" : ' class="na"') + '>⬇ IDM</button>' +
-      '<button data-act="copy" data-itag="' + f.itag + '" title="Salin URL">⧉</button>' +
-      '<button data-act="open" data-itag="' + f.itag + '" title="Buka di tab baru (fallback)">↗</button>' +
+      '<button data-act="idm" data-key="' + esc(fkey(f)) + '" title="Kirim ke IDM"' + (hasUrl ? "" : ' class="na"') + '>⬇ IDM</button>' +
+      '<button data-act="copy" data-key="' + esc(fkey(f)) + '" title="Salin URL">⧉</button>' +
+      '<button data-act="open" data-key="' + esc(fkey(f)) + '" title="Buka di tab baru (fallback)">↗</button>' +
       '</td></tr>';
   }
 
-  function paintDot(itag) {
-    const b = root && root.querySelector('button[data-act="test"][data-itag="' + itag + '"]');
+  function paintDot(k) {
+    const b = root && root.querySelector('button[data-act="test"][data-key="' + k + '"]');
     if (!b) return;
-    const st = testState[itag];
+    const st = testState[k];
     b.textContent = !st ? "⚪" : st.status === -1 ? "🟡" : st.ok ? "🟢" : "🔴";
     b.title = st && st.status > 0 ? "HTTP " + st.status : "tes URL";
   }
@@ -236,7 +238,7 @@ footer{padding:9px 14px;border-top:1px solid #262b36;color:#778092;font-size:10p
     if (!v) return null;
     if (v.client === "player") return v.url;
     if (!v.url) return null;
-    const r = await request("resolve", { itag: f.itag, client: v.client }, 12000);
+    const r = await request("resolve", { itag: f.itag, track: f.trackId || "", client: v.client }, 12000);
     return (r && r.url) || v.url;
   }
   async function sendIdm(f) {
@@ -254,12 +256,12 @@ footer{padding:9px 14px;border-top:1px solid #262b36;color:#778092;font-size:10p
     }
   }
   async function testOne(f) {
-    const v = variantOf(f);
-    if (!v || !v.url) { testState[f.itag] = { ok: false, status: 0 }; paintDot(f.itag); return; }
-    testState[f.itag] = { ok: null, status: -1 }; paintDot(f.itag);
-    const r = await request("test", { itag: f.itag, url: v.url }, 15000);
-    testState[f.itag] = r ? { ok: r.ok, status: r.status } : { ok: false, status: 0 };
-    paintDot(f.itag);
+    const k = fkey(f), v = variantOf(f);
+    if (!v || !v.url) { testState[k] = { ok: false, status: 0 }; paintDot(k); return; }
+    testState[k] = { ok: null, status: -1 }; paintDot(k);
+    const r = await request("test", { itag: f.itag, track: f.trackId || "", url: v.url }, 15000);
+    testState[k] = r ? { ok: r.ok, status: r.status } : { ok: false, status: 0 };
+    paintDot(k);
   }
   async function testAll() {
     const list = visibleFormats();
@@ -281,7 +283,7 @@ footer{padding:9px 14px;border-top:1px solid #262b36;color:#778092;font-size:10p
     if (act === "more") { post("clients", { clients: ["tv_downgraded", "ios_producer"] }); toast("Fetch client tambahan…"); return; }
     if (act === "testall") { testAll(); return; }
     const itag = parseInt(b.dataset.itag, 10);
-    const f = data && data.formats.find(x => x.itag === itag);
+    const f = data && data.formats.find(x => fkey(x) === b.dataset.key);
     if (!f) return;
     if (act === "test") { testOne(f); return; }
     if (act === "copy") {
@@ -303,7 +305,7 @@ footer{padding:9px 14px;border-top:1px solid #262b36;color:#778092;font-size:10p
     const s = ev.target.closest("select");
     if (!s) return;
     if (s.id === "sort") { sortBy = s.value; render(); return; }
-    if (s.dataset.itag) sel[parseInt(s.dataset.itag, 10)] = s.value;
+    if (s.dataset.key) sel[s.dataset.key] = s.value;
   }
   function onInput(ev) {
     const s = ev.target.closest("#q");
