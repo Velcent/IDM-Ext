@@ -134,4 +134,15 @@ null}a[c]=b||=RegExp("(?!)");d&&(b.jc=f,b.lc=g);e&&(b.kc=h,b.mc=k)}function vc(a
 const Db=[null,[!0,-8,"menu_download_link","link,image,video",Q.prototype.Ea],[!0,-8,"menu_download_link","page,frame,editable",Q.prototype.Ea,Ta],[!0,-8,"menu_download_selected","selection",Q.prototype.Qa],[!0,-9,"menu_download_all","page,frame,editable",Q.prototype.Qa],[r,-8,"menu_download_item","link",Q.prototype.Ea,["chrome://downloads/*"]]],Ib=Mb("tooltip_title"),Kb=Mb("tooltip_disabled"),Lb=Mb("tooltip_error"),Jb="\n"+Mb("tooltip_text");
 (async function(){var a=browser.runtime.getPlatformInfo();let b,c;navigator.userAgentData?b=navigator.userAgentData.getHighEntropyValues(["fullVersionList","uaFullVersion"]):b=browser.runtime.getBrowserInfo?.();c=browser.privacy?.websites?.firstPartyIsolate?.get({});var d=r&&browser.management.get("clhiejnehegdfknplplojohghjaklbae").catch(()=>null);[a,b,c,d]=await Promise.all([a,b,c,d]);if(a&&a.os!="win")return Hb(!1);ba&&Qc();a=navigator.userAgent;var e=a.match(/\s(?!(?:Chrome|Firefox|Gecko|Safari)\/)([A-Z]\w+)(?:\/(\d+(?:\.\d+){0,3}))?\b(?!.*\)\s+\S)/),
 f=a.match(/\s(Chrome|Firefox)\/(\d+(?:\.\d+){0,3})\b/);a=f?f[1]:"UNKNOWN";let g=e?e[1]:a;f=f&&f[2]||"0.0";e=e&&e[2]||f;x&&(a="Mozilla");r&&navigator.brave&&(g="Brave");r&&d&&(g="Epic",Ea=!0);if(G(b)){if(d=b.uaFullVersion)e=d;if(d=b.fullVersionList)for(let h of d){if(d=h.version)switch(h.brand){case "Chromium":a="Chrome";parseInt(d)==parseInt(f)?f=d:(g="UNKNOWN",e=d);break;case g:e=d}}else if(d=b.version)if(parseInt(d)>=53&&(f=d),d=b.name)g=d}d=f.split(/\D+/);Ba=`${a}/${f}`;Ca=`${g}/${e}`;browser.webRequest.ResourceType.OBJECT_SUBREQUEST&&
-(N.push("object_subrequest"),Qa.push("object_subrequest"));G(c)&&(Da=c.value);new Q})();
+(N.push("object_subrequest"),Qa.push("object_subrequest"));G(c)&&(Da=c.value);(globalThis.__idm=new Q)})();
+/* ===== IDM-Ext mod: jembatan "YouTube All Formats" ===== */
+chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+  if (!Array.isArray(msg) || msg[0] !== "idm-af-dl") return;
+  try {
+    var idm = globalThis.__idm;
+    if (!idm || !idm.H) { sendResponse({ ok: false, error: "Aplikasi IDM belum terhubung. Jalankan IDM dulu." }); return; }
+    var d = msg[1] || {};
+    idm.pa(d.url, d.pageUrl || (sender.tab && sender.tab.url) || "", null, 4, d.filename || undefined);
+    sendResponse({ ok: true });
+  } catch (e) { sendResponse({ ok: false, error: String(e) }); }
+});
