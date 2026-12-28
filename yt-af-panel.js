@@ -1,15 +1,13 @@
-// yt-af-panel.js — isolated world youtube.com.
-// Panel daftar semua format (itag + codec + ukuran + track), kirim URL ke IDM via background.
+// yt-af-panel.js — isolated world youtube.com. Panel semua format + itag/codec, kirim ke IDM.
 (() => {
   if (window.__idmAFPanel) return;
   window.__idmAFPanel = true;
   const TAG = "__idmAF__";
   const post = (type, extra) => window.postMessage(Object.assign({ [TAG]: 1, type }, extra || {}), location.origin);
 
-  let data = null, isOpen = false, host = null, root = null, toastTimer = 0;
-  const sel = {};        // itag -> sumber/client terpilih
-  const testState = {};  // itag -> {ok, status}
-  const waiters = new Map();
+  let data = null, isOpen = true, host = null, root = null, toastTimer = 0;
+  let q = "", kindFilter = "all", sortBy = "quality", dense = false;
+  const sel = {}, testState = {}, waiters = new Map();
 
   function request(type, extra, ms) {
     return new Promise(resolve => {
@@ -30,11 +28,10 @@
       const key = (d.type === "resolved" ? "resolve" : "test") + ":" + (d.itag || "") + ":" + (d.client || "");
       const w = waiters.get(key);
       if (w) { waiters.delete(key); w(d); }
-      if (d.type === "tested") { testState[d.itag] = d; paintDot(d.itag); }
+      if (d.type === "tested") { testState[d.itag] = { ok: d.ok, status: d.status }; paintDot(d.itag); }
     }
   });
 
-  // ---- format helper ----
   const FRIENDLY = c => {
     if (!c) return "?";
     if (c.indexOf("avc1") === 0) return "H.264";
@@ -46,8 +43,8 @@
     if (c.indexOf("ec-3") === 0) return "E-AC-3";
     return c;
   };
-  const size = b => !b ? "?" : b >= 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : (b / 1048576).toFixed(1) + " MB";
-  const br = b => !b ? "?" : Math.round(b / 1000) + "k";
+  const size = b => !b ? "—" : b >= 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : (b / 1048576).toFixed(1) + " MB";
+  const br = b => !b ? "—" : Math.round(b / 1000) + "k";
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   const sanitize = s => (s || "video").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim().slice(0, 140);
   const fmtDur = s => {
@@ -66,41 +63,58 @@
   };
   const extOf = f => f.container === "mp4" && f.kind === "audio" ? "m4a" : (f.container || "mp4");
   function fileName(f) {
-    const q = f.kind === "audio" ? br(f.averageBitrate || f.bitrate)
+    const qy = f.kind === "audio" ? br(f.averageBitrate || f.bitrate)
       : (f.height ? f.height + "p" + (f.fps && f.fps > 30 ? f.fps : "") : (f.quality || ""));
-    return sanitize(data.title) + " [" + f.itag + " " + q + " " + codecText(f).replace(/ \+ /g, "+") + "]." + extOf(f);
+    return sanitize(data.title) + " [" + f.itag + " " + qy + " " + codecText(f).replace(/ \+ /g, "+") + "]." + extOf(f);
   }
   function variantOf(f) {
     const c = sel[f.itag];
-    return f.variants.find(v => v.client === c && v.url) || f.variants.find(v => v.url && !v.cipher) || f.variants[0];
+    return f.variants.find(v => v.client === c && v.url)
+      || f.variants.find(v => v.url && !v.cipher)
+      || f.variants.find(v => v.url)
+      || f.variants[0];
   }
   const appendTitle = (u, name) => u + (u.indexOf("?") < 0 ? "?" : "&") + "title=" + encodeURIComponent(name);
 
-  // ---- UI (shadow DOM biar CSS YouTube nggak ikut campur) ----
   const CSS = `
+[hidden]{display:none!important}
 *{box-sizing:border-box;font-family:system-ui,'Segoe UI',Roboto,sans-serif}
-#tog{position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#c00;color:#fff;border:0;border-radius:20px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.5)}
-#panel{position:fixed;right:16px;bottom:56px;z-index:2147483647;width:min(940px,96vw);max-height:78vh;display:flex;flex-direction:column;background:#181818;color:#eee;border:1px solid #333;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.6);font-size:12px}
-header{padding:10px 12px;border-bottom:1px solid #333}
-.ttl{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sub{color:#9a9a9a;margin:3px 0 8px}
-.bar{display:flex;gap:6px;flex-wrap:wrap}
-button{background:#2a2a2a;color:#eee;border:1px solid #444;border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer}
-button:hover{background:#3a3a3a}
-.tbl{overflow:auto;padding:0 12px}
-h3{margin:12px 0 6px;font-size:12px;color:#ff6b6b}
-h3 span{color:#888;font-weight:400}
+#tog{position:fixed;right:16px;bottom:16px;z-index:2147483647;background:linear-gradient(135deg,#ff2d55,#f00 60%,#c11);color:#fff;border:0;border-radius:22px;padding:9px 16px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(255,0,60,.45);letter-spacing:.2px}
+#tog:hover{filter:brightness(1.1)}
+#panel{position:fixed;right:16px;bottom:58px;z-index:2147483647;width:min(980px,96vw);max-height:80vh;display:flex;flex-direction:column;background:#0f1115;color:#e8eaf0;border:1px solid #262b36;border-radius:14px;box-shadow:0 16px 48px rgba(0,0,0,.7);font-size:12px;overflow:hidden}
+header{padding:12px 14px;border-bottom:1px solid #262b36;background:linear-gradient(120deg,#171a21,#12151c 55%,#1a1420)}
+.ttl{font-size:14px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.sub{color:#8b93a3;margin:4px 0 10px;font-size:11px}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.bar input[type=search]{background:#171a21;color:#e8eaf0;border:1px solid #2c3340;border-radius:8px;padding:5px 9px;font-size:12px;width:150px;outline:none}
+.bar input[type=search]:focus{border-color:#3ea6ff}
+.bar select{background:#171a21;color:#e8eaf0;border:1px solid #2c3340;border-radius:8px;padding:5px 6px;font-size:12px}
+button{background:#1c212b;color:#e8eaf0;border:1px solid #2c3340;border-radius:8px;padding:5px 9px;font-size:12px;cursor:pointer;transition:background .12s,border-color .12s}
+button:hover{background:#252b37;border-color:#3a4252}
+button.primary{background:linear-gradient(135deg,#ff2d55,#d10f3f);border-color:#ff2d55;color:#fff;font-weight:700}
+button.primary:hover{filter:brightness(1.1)}
+.chip{border-radius:16px;padding:4px 11px}
+.chip.on{background:#3ea6ff;border-color:#3ea6ff;color:#04101c;font-weight:700}
+.tbl{overflow:auto;padding:0 14px;scrollbar-width:thin;scrollbar-color:#ff2d55 #171a21}
+.tbl::-webkit-scrollbar{width:10px;height:10px}
+.tbl::-webkit-scrollbar-track{background:#171a21}
+.tbl::-webkit-scrollbar-thumb{background:linear-gradient(#ff2d55,#3ea6ff);border-radius:6px;border:2px solid #171a21}
+.tbl::-webkit-scrollbar-thumb:hover{background:linear-gradient(#ff5577,#6fc0ff)}
+h3{margin:14px 0 6px;font-size:12px;color:#ff2d55;position:sticky;top:0;background:#0f1115;padding:4px 0;z-index:2}
+h3 span{color:#8b93a3;font-weight:400}
 table{width:100%;border-collapse:collapse}
-th,td{padding:4px 6px;text-align:left;border-bottom:1px solid #262626;vertical-align:top}
-th{color:#9a9a9a;font-weight:600;position:sticky;top:0;background:#181818}
+th,td{padding:6px 7px;text-align:left;border-bottom:1px solid #1c212b;vertical-align:top}
+.dense th,.dense td{padding:3px 6px}
+th{color:#8b93a3;font-weight:600;position:sticky;top:26px;background:#0f1115;z-index:1}
 .mono{font-family:Consolas,monospace}
-.dim{color:#8a8a8a;font-size:10px}
-select{background:#222;color:#eee;border:1px solid #444;border-radius:4px;font-size:11px;max-width:120px}
+.dim{color:#778092;font-size:10px}
+td select{background:#171a21;color:#e8eaf0;border:1px solid #2c3340;border-radius:6px;font-size:11px;max-width:130px}
 .act{white-space:nowrap}
 .act button{margin-right:3px}
-.dot{border:0;background:none;font-size:13px;padding:0 2px}
-footer{padding:8px 12px;border-top:1px solid #333;color:#8a8a8a;font-size:10px;line-height:1.5}
-#toast{position:fixed;top:70px;right:16px;z-index:2147483647;background:#0a7d32;color:#fff;padding:8px 12px;border-radius:8px;font-size:12px;max-width:420px;box-shadow:0 4px 16px rgba(0,0,0,.5)}
+.dot{border:0;background:none;font-size:14px;padding:0 2px;cursor:pointer}
+.na{color:#ff5577}
+footer{padding:9px 14px;border-top:1px solid #262b36;color:#778092;font-size:10px;line-height:1.55;background:#12151c}
+#toast{position:fixed;top:70px;right:16px;z-index:2147483647;background:#0a7d32;color:#fff;padding:9px 13px;border-radius:10px;font-size:12px;max-width:440px;box-shadow:0 6px 20px rgba(0,0,0,.5)}
 #toast.err{background:#b3261e}`;
 
   function ensureHost() {
@@ -113,6 +127,20 @@ footer{padding:8px 12px;border-top:1px solid #333;color:#8a8a8a;font-size:10px;l
     root.getElementById("tog").addEventListener("click", () => { isOpen = !isOpen; render(); });
     root.addEventListener("click", onClick);
     root.addEventListener("change", onChange);
+    root.addEventListener("input", onInput);
+  }
+
+  function visibleFormats() {
+    if (!data) return [];
+    let list = data.formats.slice();
+    if (kindFilter !== "all") list = list.filter(f => f.kind === kindFilter);
+    if (q) {
+      const t = q.toLowerCase();
+      list = list.filter(f => String(f.itag).indexOf(t) >= 0 || codecText(f).toLowerCase().indexOf(t) >= 0 || (f.codecs || "").toLowerCase().indexOf(t) >= 0 || quality(f).toLowerCase().indexOf(t) >= 0 || (f.container || "").indexOf(t) >= 0);
+    }
+    const key = { quality: f => (f.height || 0) * 100 + (f.fps || 0), size: f => f.clen || 0, bitrate: f => f.bitrate || 0, itag: f => -f.itag }[sortBy];
+    list.sort((a, b) => key(b) - key(a));
+    return list;
   }
 
   function render() {
@@ -123,31 +151,45 @@ footer{padding:8px 12px;border-top:1px solid #333;color:#8a8a8a;font-size:10px;l
     tog.textContent = "🎬 " + data.formats.length + " format";
     panel.hidden = !isOpen;
     if (!isOpen) return;
+    const list = visibleFormats();
     const groups = [["muxed", "▶ Video + Audio (progressive)"], ["video", "🎞 Video only"], ["audio", "🎵 Audio only"]];
     let html = '<header><div class="ttl">' + esc(data.title || data.videoId) + '</div>' +
       '<div class="sub">' + esc(data.author || "") + " · " + esc(data.videoId) + " · " + fmtDur(data.durationS) +
       " · client: " + esc((data.clients || []).join(", ")) +
-      " · solver sig " + (data.solver && data.solver.sig ? "✔" : "✘") + " / n " + (data.solver && data.solver.n ? "✔" : "✘") + '</div>' +
-      '<div class="bar"><button data-act="refresh">🔄 Refresh</button>' +
-      '<button data-act="more">➕ Client (android/ios/mweb)</button>' +
+      ' · <span class="mono">sig ' + (data.solver && data.solver.sig ? "✔" : "✘") + " / n " + (data.solver && data.solver.n ? "✔" : "✘") + '</span></div>' +
+      '<div class="bar">' +
+      '<input type="search" id="q" placeholder="cari itag / codec…" value="' + esc(q) + '">' +
+      '<button class="chip' + (kindFilter === "all" ? " on" : "") + '" data-k="all">Semua</button>' +
+      '<button class="chip' + (kindFilter === "video" ? " on" : "") + '" data-k="video">Video</button>' +
+      '<button class="chip' + (kindFilter === "audio" ? " on" : "") + '" data-k="audio">Audio</button>' +
+      '<button class="chip' + (kindFilter === "muxed" ? " on" : "") + '" data-k="muxed">Muxed</button>' +
+      '<select id="sort"><option value="quality"' + (sortBy === "quality" ? " selected" : "") + '>urut: kualitas</option><option value="size"' + (sortBy === "size" ? " selected" : "") + '>urut: ukuran</option><option value="bitrate"' + (sortBy === "bitrate" ? " selected" : "") + '>urut: bitrate</option><option value="itag"' + (sortBy === "itag" ? " selected" : "") + '>urut: itag</option></select>' +
+      '<button data-act="dense">' + (dense ? "▤ Rapat" : "▦ Longgar") + '</button>' +
+      '<button data-act="refresh">🔄 Refresh</button>' +
+      '<button data-act="more">➕ Client</button>' +
       '<button data-act="testall">🧪 Test semua</button>' +
-      '<button data-act="close">✕ Tutup</button></div></header><div class="tbl">';
+      '<button data-act="close" class="primary">✕ Tutup</button>' +
+      '</div></header><div class="tbl' + (dense ? " dense" : "") + '">';
+    let shown = 0;
     for (const g of groups) {
-      const rows = data.formats.filter(f => f.kind === g[0]);
+      const rows = list.filter(f => f.kind === g[0]);
       if (!rows.length) continue;
+      shown += rows.length;
       html += '<h3>' + g[1] + ' <span>(' + rows.length + ')</span></h3><table><thead><tr>' +
         '<th>itag</th><th>kualitas</th><th>codec</th><th>kontainer</th><th>ukuran</th><th>bitrate</th><th>track</th><th>sumber</th><th>tes</th><th>aksi</th>' +
         '</tr></thead><tbody>';
       for (const f of rows) html += rowHtml(f);
       html += '</tbody></table>';
     }
-    html += '</div><footer>⬇ IDM = kirim ke aplikasi IDM (nama file sudah berisi itag + codec). URL terikat IP/sesi kamu; kalau 403 klik 🔄 atau ganti sumber. 🔒 = signature belum kepecahkan · 🐌 = n-param belum di-transform (lambat). Sumber "player" = URL asli yang sedang diputar (paling stabil, full speed).</footer>';
+    if (!shown) html += '<h3> nggak ada yang cocok <span>(0)</span></h3>';
+    html += '</div><footer>⬇ IDM = kirim ke aplikasi IDM (nama file berisi itag + codec). 🔴 = URL ditolak/403 atau itag tidak tersedia di client tanpa PO-token; coba ➕ Client / 🔄, atau pakai popup IDM asli. 🐌 = n-param belum di-transform (lambat). Sumber "player" = URL asli yang sedang diputar (paling stabil).</footer>';
     panel.innerHTML = html;
     for (const itag of Object.keys(testState)) paintDot(itag);
   }
 
   function rowHtml(f) {
     const v = variantOf(f);
+    const hasUrl = !!(v && v.url);
     const opts = f.variants.map(x =>
       '<option value="' + esc(x.client) + '"' + (v && x.client === v.client ? " selected" : "") + (x.url ? "" : " disabled") + '>' +
       esc(x.client) + (x.url ? (x.cipher ? " 🔒" : x.throttled ? " 🐌" : "") : " (no url)") + '</option>').join("");
@@ -165,7 +207,7 @@ footer{padding:8px 12px;border-top:1px solid #333;color:#8a8a8a;font-size:10px;l
       '<td><select data-itag="' + f.itag + '">' + opts + '</select></td>' +
       '<td><button class="dot" data-act="test" data-itag="' + f.itag + '" title="tes URL (range 0-0)">' + dot + '</button></td>' +
       '<td class="act">' +
-      '<button data-act="idm" data-itag="' + f.itag + '" title="Kirim ke IDM">⬇ IDM</button>' +
+      '<button data-act="idm" data-itag="' + f.itag + '" title="Kirim ke IDM"' + (hasUrl ? "" : ' class="na"') + '>⬇ IDM</button>' +
       '<button data-act="copy" data-itag="' + f.itag + '" title="Salin URL">⧉</button>' +
       '<button data-act="open" data-itag="' + f.itag + '" title="Buka di tab baru (fallback)">↗</button>' +
       '</td></tr>';
@@ -189,18 +231,18 @@ footer{padding:8px 12px;border-top:1px solid #333;color:#8a8a8a;font-size:10px;l
     toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
   }
 
-  // ---- aksi ----
   async function freshUrl(f) {
     const v = variantOf(f);
     if (!v) return null;
     if (v.client === "player") return v.url;
+    if (!v.url) return null;
     const r = await request("resolve", { itag: f.itag, client: v.client }, 12000);
     return (r && r.url) || v.url;
   }
   async function sendIdm(f) {
     toast("Mengambil URL segar…");
     const url = await freshUrl(f);
-    if (!url) { toast("URL nggak tersedia (cipher belum kepecahkan). Coba sumber lain.", true); return; }
+    if (!url) { toast("Itag " + f.itag + " nggak punya URL hidup di client tanpa PO-token. Coba ➕ Client / 🔄, atau pakai popup IDM asli.", true); return; }
     const name = fileName(f);
     let resp = null;
     try { resp = await chrome.runtime.sendMessage(["idm-af-dl", { url, filename: name, pageUrl: location.href }]); }
@@ -215,11 +257,12 @@ footer{padding:8px 12px;border-top:1px solid #333;color:#8a8a8a;font-size:10px;l
     const v = variantOf(f);
     if (!v || !v.url) { testState[f.itag] = { ok: false, status: 0 }; paintDot(f.itag); return; }
     testState[f.itag] = { ok: null, status: -1 }; paintDot(f.itag);
-    await request("test", { itag: f.itag, url: v.url }, 15000);
+    const r = await request("test", { itag: f.itag, url: v.url }, 15000);
+    testState[f.itag] = r ? { ok: r.ok, status: r.status } : { ok: false, status: 0 };
+    paintDot(f.itag);
   }
   async function testAll() {
-    if (!data) return;
-    const list = data.formats.slice();
+    const list = visibleFormats();
     let i = 0;
     const worker = async () => { while (i < list.length) { const f = list[i++]; await testOne(f); } };
     await Promise.all([worker(), worker(), worker()]);
@@ -229,9 +272,11 @@ footer{padding:8px 12px;border-top:1px solid #333;color:#8a8a8a;font-size:10px;l
   async function onClick(ev) {
     const b = ev.target.closest("button");
     if (!b) return;
+    if (b.dataset.k) { kindFilter = b.dataset.k; render(); return; }
     const act = b.dataset.act;
     if (!act) return;
     if (act === "close") { isOpen = false; render(); return; }
+    if (act === "dense") { dense = !dense; render(); return; }
     if (act === "refresh") { post("refresh"); toast("Refresh…"); return; }
     if (act === "more") { post("clients", { clients: ["tv_downgraded", "ios_producer"] }); toast("Fetch client tambahan…"); return; }
     if (act === "testall") { testAll(); return; }
@@ -256,7 +301,13 @@ footer{padding:8px 12px;border-top:1px solid #333;color:#8a8a8a;font-size:10px;l
   }
   function onChange(ev) {
     const s = ev.target.closest("select");
-    if (s) sel[parseInt(s.dataset.itag, 10)] = s.value;
+    if (!s) return;
+    if (s.id === "sort") { sortBy = s.value; render(); return; }
+    if (s.dataset.itag) sel[parseInt(s.dataset.itag, 10)] = s.value;
+  }
+  function onInput(ev) {
+    const s = ev.target.closest("#q");
+    if (s) { q = s.value; render(); const n = root.getElementById("q"); if (n) { n.focus(); n.setSelectionRange(q.length, q.length); } }
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => { ensureHost(); post("ready"); }, { once: true });

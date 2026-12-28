@@ -321,7 +321,7 @@
       if (!current || current.videoId !== vid) { current = null; playerUrls.clear(); }
       const pr0 = window.ytInitialPlayerResponse;
       if (pr0 && pr0.videoDetails && pr0.videoDetails.videoId === vid && pr0.streamingData) await ingest(pr0, "page");
-      for (const c of ["visionos", "tv_samsung"]) {
+      for (const c of ["visionos", "tv_samsung", "tv_downgraded", "ios_producer"]) {
         try { await ingest(await fetchPlayer(vid, c), c); } catch (e) {}
       }
     } finally { booting = false; }
